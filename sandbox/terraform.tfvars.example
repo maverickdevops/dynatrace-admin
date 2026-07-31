@@ -1,0 +1,9 @@
+dt_env_url = "https://your-environment.live.dynatrace.com"
+dt_api_token = "your-api-token"
+management_zone_name = "sandbox-foundation"
+management_zone_description = "Foundation management zone for sandbox"
+entity_type = "HOST"
+attribute_key = "HOST_NAME"
+attribute_operator = "EQUALS"
+string_value = "sandbox-host"
+case_sensitive = false
