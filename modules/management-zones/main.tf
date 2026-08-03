@@ -1,3 +1,12 @@
+terraform {
+  required_providers {
+    dynatrace = {
+      source  = "dynatrace-oss/dynatrace"
+      version = "~> 1.101"
+    }
+  }
+}
+
 resource "dynatrace_management_zone_v2" "this" {
   name        = var.name
   description = var.description
@@ -11,11 +20,11 @@ resource "dynatrace_management_zone_v2" "this" {
       attribute_rule {
         entity_type = var.entity_type
 
-        host_to_pgpropagation      = var.host_to_pgpropagation
-        pg_to_host_propagation     = var.pg_to_host_propagation
-        pg_to_service_propagation  = var.pg_to_service_propagation
+        host_to_pgpropagation       = var.host_to_pgpropagation
+        pg_to_host_propagation      = var.pg_to_host_propagation
+        pg_to_service_propagation   = var.pg_to_service_propagation
         service_to_host_propagation = var.service_to_host_propagation
-        service_to_pgpropagation   = var.service_to_pgpropagation
+        service_to_pgpropagation    = var.service_to_pgpropagation
 
         attribute_conditions {
           condition {

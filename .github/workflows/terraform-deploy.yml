@@ -1,0 +1,166 @@
+name: Terraform Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        default: 'sandbox'
+        type: choice
+        options:
+          - sandbox
+          - nonprod
+          - prod
+  pull_request:
+    branches:
+      - main
+      - master
+    paths:
+      - '.github/workflows/terraform-deploy.yml'
+      - 'modules/**'
+      - 'sandbox/**'
+      - 'nonprod/**'
+      - 'prod/**'
+  push:
+    branches:
+      - '**'
+    paths:
+      - '.github/workflows/terraform-deploy.yml'
+      - 'modules/**'
+      - 'sandbox/**'
+      - 'nonprod/**'
+      - 'prod/**'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Terraform plan
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'sandbox' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine target environment
+        id: target
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            target_env="${{ inputs.environment }}"
+          else
+            target_env="sandbox"
+            if git diff --name-only "${{ github.event.before || 'HEAD^' }}" "${{ github.sha }}" -- nonprod 2>/dev/null | grep -q .; then
+              target_env="nonprod"
+            elif git diff --name-only "${{ github.event.before || 'HEAD^' }}" "${{ github.sha }}" -- prod 2>/dev/null | grep -q .; then
+              target_env="prod"
+            fi
+          fi
+          echo "target_env=$target_env" >> "$GITHUB_OUTPUT"
+          echo "target_dir=$target_env" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.8.5
+
+      - name: Terraform Format
+        shell: bash
+        run: |
+          target_dir="${{ steps.target.outputs.target_dir }}"
+          if find "$target_dir" -maxdepth 1 -name '*.tf' | grep -q .; then
+            terraform -chdir="$target_dir" fmt -check -recursive
+          else
+            echo "No Terraform files found in $target_dir; skipping fmt."
+          fi
+
+      - name: Terraform Init
+        shell: bash
+        run: |
+          target_dir="${{ steps.target.outputs.target_dir }}"
+          if find "$target_dir" -maxdepth 1 -name '*.tf' | grep -q .; then
+            terraform -chdir="$target_dir" init -backend=false
+          else
+            echo "No Terraform files found in $target_dir; skipping init."
+          fi
+
+      - name: Terraform Validate
+        shell: bash
+        run: |
+          target_dir="${{ steps.target.outputs.target_dir }}"
+          if find "$target_dir" -maxdepth 1 -name '*.tf' | grep -q .; then
+            terraform -chdir="$target_dir" validate
+          else
+            echo "No Terraform files found in $target_dir; skipping validate."
+          fi
+
+      - name: Terraform Plan
+        shell: bash
+        env:
+          TF_VAR_dt_env_url: ${{ secrets.DT_ENV_URL }}
+          TF_VAR_dt_api_token: ${{ secrets.DT_API_TOKEN }}
+        run: |
+          target_dir="${{ steps.target.outputs.target_dir }}"
+          if find "$target_dir" -maxdepth 1 -name '*.tf' | grep -q .; then
+            terraform -chdir="$target_dir" plan -out=tfplan
+          else
+            echo "No Terraform files found in $target_dir; skipping plan."
+          fi
+
+      - name: Upload Terraform plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ steps.target.outputs.target_env }}
+          path: ${{ steps.target.outputs.target_dir }}/tfplan
+          if-no-files-found: ignore
+
+  apply:
+    name: Terraform apply
+    needs: plan
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'sandbox' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine target environment
+        id: target
+        shell: bash
+        run: |
+          echo "target_env=${{ inputs.environment }}" >> "$GITHUB_OUTPUT"
+          echo "target_dir=${{ inputs.environment }}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.8.5
+
+      - name: Download plan
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ steps.target.outputs.target_env }}
+          path: ${{ steps.target.outputs.target_dir }}
+
+      - name: Terraform Apply
+        shell: bash
+        env:
+          TF_VAR_dt_env_url: ${{ secrets.DT_ENV_URL }}
+          TF_VAR_dt_api_token: ${{ secrets.DT_API_TOKEN }}
+        run: |
+          target_dir="${{ steps.target.outputs.target_dir }}"
+          if [ -f "$target_dir/tfplan" ]; then
+            terraform -chdir="$target_dir" init -backend=false
+            terraform -chdir="$target_dir" apply -auto-approve tfplan
+          else
+            echo "No plan artifact found in $target_dir; skipping apply."
+          fi

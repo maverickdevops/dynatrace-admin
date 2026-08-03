@@ -1,0 +1,28 @@
+# Dynatrace auto-tag module
+
+This module creates a Dynatrace auto-tag using the dynatrace_autotag_v2 resource.
+
+## Example
+
+```hcl
+module "autotag" {
+  source = "../modules/auto-tagging"
+
+  name = "Production services"
+
+  rules = [{
+    enabled             = true
+    type                = "ME"
+    value_normalization = "Leave text as-is"
+    value_format        = "prod"
+    attribute_rule = [{
+      entity_type = "SERVICE"
+      conditions = [{
+        key      = "SERVICE_TAGS"
+        operator = "TAG_KEY_EQUALS"
+        tag      = "prod"
+      }]
+    }]
+  }]
+}
+```

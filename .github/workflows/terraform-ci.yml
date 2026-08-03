@@ -1,9 +1,10 @@
-name: Terraform CI
+name: Terraform Modules CI
 
 on:
   pull_request:
     paths:
       - '.github/workflows/terraform-ci.yml'
+      - '.github/workflows/terraform-deploy.yml'
       - 'modules/**'
       - 'sandbox/**'
       - '*.md'
@@ -11,15 +12,27 @@ on:
     branches:
       - main
       - master
+    paths:
+      - '.github/workflows/terraform-ci.yml'
+      - '.github/workflows/terraform-deploy.yml'
+      - 'modules/**'
+      - 'sandbox/**'
+      - '*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
-  terraform-validate:
-    name: Terraform Validate
+  validate:
+    name: Validate Terraform modules and sandbox
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
@@ -29,10 +42,55 @@ jobs:
       - name: Terraform Format Check
         run: terraform fmt -check -recursive
 
-      - name: Terraform Init
-        working-directory: sandbox
-        run: terraform init -backend=false
+      - name: Validate modules
+        run: |
+          for dir in modules/*; do
+            if [ -d "$dir" ]; then
+              echo "Validating module $dir"
+              terraform -chdir="$dir" init -backend=false
+              terraform -chdir="$dir" validate
+            fi
+          done
 
-      - name: Terraform Validate
+      - name: Validate sandbox
         working-directory: sandbox
-        run: terraform validate
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+  release:
+    name: Create version tag
+    needs: validate
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create and push version tag
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --tags --force
+
+          latest=$(git tag --list 'v*' | sort -V | tail -n1 || true)
+          if [ -z "$latest" ]; then
+            version="v0.1.0"
+          else
+            base="${latest#v}"
+            IFS='.' read -r major minor patch <<< "$base"
+            patch=$((patch + 1))
+            version="v${major}.${minor}.${patch}"
+          fi
+
+          if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
+            echo "Tag $version already exists"
+            exit 0
+          fi
+
+          git tag "$version"
+          git push origin "$version"
