@@ -122,7 +122,7 @@ jobs:
 
   release:
     name: Create module version tags & releases
-    needs: publish
+    needs: [detect-changes, publish]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && needs.detect-changes.outputs.changed_modules != ''
     runs-on: ubuntu-latest
 
@@ -137,20 +137,34 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          CHANGED_MODULES="${{ needs.detect-changes.outputs.changed_modules }}"
+
+          if [ -z "$CHANGED_MODULES" ]; then
+            echo "⚠️ No changed modules passed to release step. Exiting."
+            exit 0
+          fi
+
+          echo "🚀 Processing releases for modules: $CHANGED_MODULES"
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch --tags --force
 
-          IFS=',' read -r -a modules <<< "${{ needs.detect-changes.outputs.changed_modules }}"
+          IFS=',' read -r -a modules <<< "$CHANGED_MODULES"
           
           echo "## 🚀 Released Module Versions" >> $GITHUB_STEP_SUMMARY
           echo "| Module | Tag Created | Status |" >> $GITHUB_STEP_SUMMARY
           echo "| :--- | :--- | :--- |" >> $GITHUB_STEP_SUMMARY
 
           for module_name in "${modules[@]}"; do
+            # Trim whitespace
+            module_name=$(echo "$module_name" | xargs)
+            
             if [ -z "$module_name" ]; then
               continue
             fi
+
+            echo "📦 Processing module: $module_name"
 
             latest=$(git tag --list "${module_name}/v*" | sort -V | tail -n1 || true)
             if [ -z "$latest" ]; then
@@ -163,15 +177,18 @@ jobs:
             fi
 
             if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
+              echo "⚠️ Tag $version already exists."
               echo "| \`$module_name\` | \`$version\` | ⚠️ Tag already exists |" >> $GITHUB_STEP_SUMMARY
               continue
             fi
 
-            # Push Tag
+            # Create Tag
+            echo "🏷️ Creating tag: $version"
             git tag "$version"
             git push origin "$version"
 
-            # Create GitHub Release entry so it appears on the repo Releases page
+            # Create GitHub Release
+            echo "🎉 Publishing GitHub Release for $version"
             gh release create "$version" \
               --title "$version" \
               --notes "Automated release for \`$module_name\` module." \
