@@ -38,14 +38,69 @@ This workflow validates Terraform formatting and module/sandbox configuration on
 
 ```mermaid
 flowchart TD
-    A[Push or PR] --> B[Checkout code]
-    B --> C[Setup Terraform]
-    C --> D[Terraform fmt -check]
-    D --> E[Validate modules]
-    E --> F[Validate sandbox]
-    F --> G{Push to main/master?}
-    G -- Yes --> H[Create version tag]
-    G -- No --> I[Done]
+    %% Triggers
+    subgraph Triggers ["⚡ Workflow Triggers"]
+        PR["Pull Request<br/>(paths: modules/**, workflows)"]
+        PUSH["Push to main / master<br/>(paths: modules/**, workflows)"]
+        DISPATCH["Manual Trigger<br/>(workflow_dispatch)"]
+    end
+
+    %% Job 1: Detect Changes
+    subgraph Job1 ["🔍 detect-changes (Job)"]
+        CHECKOUT1["Checkout Repository"]
+        DIFF["Git Diff & Parsing"]
+        COND1{"Any modules changed?"}
+        OUT1["Outputs:<br/>• changed_modules<br/>• changed_modules_json"]
+
+        CHECKOUT1 --> DIFF
+        DIFF --> COND1
+        COND1 -- Yes --> OUT1
+    end
+
+    %% Job 2: Validate Matrix
+    subgraph Job2 ["🧪 validate (Matrix Job)"]
+        INIT["terraform init -backend=false"]
+        VAL["terraform validate"]
+        FMT["terraform fmt -check"]
+        SUMMARY1["Write Results to $GITHUB_STEP_SUMMARY"]
+
+        INIT --> VAL --> FMT --> SUMMARY1
+    end
+
+    %% Job 3: Publish
+    subgraph Job3 ["📦 publish (Job)"]
+        PUB_LOG["Log Publishing Action"]
+    end
+
+    %% Job 4: Release
+    subgraph Job4 ["🚀 release (Job)"]
+        VER["Calculate Next SemVer<br/>(modules/NAME/vX.Y.Z)"]
+        DOCS["Update README.md<br/>(Inject into CHANGELOG table)"]
+        TAG["Create & Push Git Tag"]
+        GH_REL["Create GitHub Release"]
+        COMMIT["Commit README [skip ci]"]
+
+        VER --> DOCS --> TAG --> GH_REL --> COMMIT
+    end
+
+    %% Flow Connections
+    PR --> CHECKOUT1
+    PUSH --> CHECKOUT1
+    DISPATCH --> CHECKOUT1
+
+    OUT1 -- "if changed_modules_json != '[]'" --> Job2
+
+    Job1 --> Job3
+    Job2 --> Job3
+
+    Job3 -- "if push to main/master" --> Job4
+
+    %% Styling
+    style Triggers fill:#f9f9f9,stroke:#333,stroke-width:1px
+    style Job1 fill:#e1f5fe,stroke:#0288d1,stroke-width:2px
+    style Job2 fill:#fff3e0,stroke:#f57c00,stroke-width:2px
+    style Job3 fill:#f3e5f5,stroke:#7b1fa2,stroke-width:2px
+    style Job4 fill:#e8f5e9,stroke:#388e3c,stroke-width:2px
 ```
 
 ### 2. Terraform deployment pipeline
