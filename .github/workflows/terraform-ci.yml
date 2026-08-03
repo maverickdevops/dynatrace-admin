@@ -132,7 +132,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Create tags and GitHub Release UI entries
+      - name: Create tags, update READMEs, and publish releases
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -144,28 +144,18 @@ jobs:
             exit 0
           fi
 
-          echo "🚀 Processing releases for modules: $CHANGED_MODULES"
-
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch --tags --force
 
           IFS=',' read -r -a modules <<< "$CHANGED_MODULES"
-          
-          echo "## 🚀 Released Module Versions" >> $GITHUB_STEP_SUMMARY
-          echo "| Module | Tag Created | Status |" >> $GITHUB_STEP_SUMMARY
-          echo "| :--- | :--- | :--- |" >> $GITHUB_STEP_SUMMARY
+          README_UPDATED=false
 
           for module_name in "${modules[@]}"; do
-            # Trim whitespace
             module_name=$(echo "$module_name" | xargs)
-            
-            if [ -z "$module_name" ]; then
-              continue
-            fi
+            if [ -z "$module_name" ]; then continue; fi
 
-            echo "📦 Processing module: $module_name"
-
+            # 1. Determine Version
             latest=$(git tag --list "${module_name}/v*" | sort -V | tail -n1 || true)
             if [ -z "$latest" ]; then
               version="${module_name}/v0.1.0"
@@ -177,22 +167,47 @@ jobs:
             fi
 
             if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
-              echo "⚠️ Tag $version already exists."
-              echo "| \`$module_name\` | \`$version\` | ⚠️ Tag already exists |" >> $GITHUB_STEP_SUMMARY
+              echo "⚠️ Tag $version already exists. Skipping."
               continue
             fi
 
-            # Create Tag
-            echo "🏷️ Creating tag: $version"
+            # 2. Update Module README.md
+            README_PATH="modules/${module_name}/README.md"
+            DATE_STR=$(date -u +'%Y-%m-%d')
+            COMMIT_HASH=$(git rev-parse --short HEAD)
+            ENTRY="| \`${version#${module_name}/}\` | ${DATE_STR} | \`${COMMIT_HASH}\` | Automated release |"
+
+            if [ -f "$README_PATH" ]; then
+              echo "📝 Updating $README_PATH with release $version"
+              
+              # Check if table headers exist; if not, create them under CHANGELOG_START
+              if ! grep -q "| Version | Date |" "$README_PATH"; then
+                sed -i '/<!-- CHANGELOG_START -->/a \n| Version | Date | Commit | Notes |\n| :--- | :--- | :--- | :--- |\n'"$ENTRY" "$README_PATH"
+              else
+                # Append new version row right after the table header line
+                sed -i '/| :--- | :--- | :--- | :--- |/a '"$ENTRY" "$README_PATH"
+              fi
+              
+              git add "$README_PATH"
+              README_UPDATED=true
+            else
+              echo "⚠️ $README_PATH not found. Skipping README update."
+            fi
+
+            # 3. Tag & Release
+            echo "🏷️ Tagging $version"
             git tag "$version"
             git push origin "$version"
 
-            # Create GitHub Release
-            echo "🎉 Publishing GitHub Release for $version"
             gh release create "$version" \
               --title "$version" \
               --notes "Automated release for \`$module_name\` module." \
               --target "${{ github.sha }}" || true
-
-            echo "| \`$module_name\` | \`$version\` | 🟢 Tag & Release Published |" >> $GITHUB_STEP_SUMMARY
           done
+
+          # 4. Commit README changes back to main branch if any were modified
+          if [ "$README_UPDATED" = true ]; then
+            echo "💾 Committing updated README files to branch..."
+            git commit -m "docs(changelog): update module README release history [skip ci]"
+            git push origin HEAD:${{ github.ref_name }}
+          fi

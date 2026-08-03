@@ -23,3 +23,6 @@ module "alerting_profile" {
   }]
 }
 ```
+
+<!-- CHANGELOG_START -->
+<!-- CHANGELOG_END -->

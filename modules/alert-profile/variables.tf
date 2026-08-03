@@ -4,7 +4,7 @@ variable "name" {
 }
 
 variable "management_zone" {
-  description = "Optional management zone to scope the alerting profile to."
+  description = "Optional __management zone to scope the alerting profile to."
   type        = string
   default     = ""
 }

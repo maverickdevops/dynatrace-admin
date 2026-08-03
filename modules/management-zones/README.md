@@ -20,3 +20,6 @@ module "management_zone" {
   string_value       = "sandbox-host"
 }
 ```
+
+<!-- CHANGELOG_START -->
+<!-- CHANGELOG_END -->
