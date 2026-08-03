@@ -4,7 +4,7 @@ variable "name" {
 }
 
 variable "description" {
-  description = "Optionaldescription for the auto-tags."
+  description = "Optional __Description for the auto-tags."
   type        = string
   default     = ""
 }

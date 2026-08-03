@@ -30,3 +30,6 @@ module "autotag" {
   }]
 }
 ```
+
+<!-- CHANGELOG_START -->
+<!-- CHANGELOG_END -->

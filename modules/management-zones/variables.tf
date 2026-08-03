@@ -4,7 +4,7 @@ variable "name" {
 }
 
 variable "description" {
-  description = "Optional description for the management zone."
+  description = "Optional __description for the management zone."
   type        = string
   default     = ""
 }
