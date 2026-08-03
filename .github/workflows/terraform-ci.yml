@@ -6,7 +6,6 @@ on:
       - '.github/workflows/terraform-ci.yml'
       - '.github/workflows/terraform-deploy.yml'
       - 'modules/**'
-      - 'sandbox/**'
       - '*.md'
   push:
     branches:
@@ -16,7 +15,6 @@ on:
       - '.github/workflows/terraform-ci.yml'
       - '.github/workflows/terraform-deploy.yml'
       - 'modules/**'
-      - 'sandbox/**'
       - '*.md'
   workflow_dispatch:
 
@@ -57,7 +55,7 @@ jobs:
           fi
 
   validate:
-    name: Validate Terraform modules and sandbox
+    name: Validate Terraform modules
     needs: detect-changes
     if: needs.detect-changes.outputs.module_changes == 'true'
     runs-on: ubuntu-latest
@@ -85,12 +83,6 @@ jobs:
               terraform -chdir="$dir" validate
             fi
           done
-
-      - name: Validate sandbox
-        working-directory: sandbox
-        run: |
-          terraform init -backend=false
-          terraform validate
 
   publish:
     name: Publish module changes

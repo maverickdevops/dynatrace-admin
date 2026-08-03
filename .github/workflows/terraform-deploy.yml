@@ -12,22 +12,11 @@ on:
           - sandbox
           - nonprod
           - prod
-  pull_request:
-    branches:
-      - main
-      - master
-    paths:
-      - '.github/workflows/terraform-deploy.yml'
-      - 'modules/**'
-      - 'sandbox/**'
-      - 'nonprod/**'
-      - 'prod/**'
   push:
     branches:
       - '**'
     paths:
       - '.github/workflows/terraform-deploy.yml'
-      - 'modules/**'
       - 'sandbox/**'
       - 'nonprod/**'
       - 'prod/**'
