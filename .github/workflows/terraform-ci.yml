@@ -50,8 +50,10 @@ jobs:
 
           if git diff --name-only "$base_ref" "$head_ref" -- modules | grep -q .; then
             echo "module_changes=true" >> "$GITHUB_OUTPUT"
+            echo "Module changes detected under modules/"
           else
             echo "module_changes=false" >> "$GITHUB_OUTPUT"
+            echo "No module changes detected under modules/"
           fi
 
   validate:
