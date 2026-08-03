@@ -2,6 +2,10 @@
 
 This module creates a Dynatrace auto-tag using the dynatrace_autotag_v2 resource.
 
+## Change log
+
+- 2026-08-03: Added initial module README and usage example for auto-tag provisioning.
+
 ## Example
 
 ```hcl

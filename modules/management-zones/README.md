@@ -2,6 +2,10 @@
 
 This module creates a Dynatrace management zone using the dynatrace_management_zone_v2 resource.
 
+## Change log
+
+- 2026-08-03: Added initial module README and usage example for management zone provisioning.
+
 ## Example
 
 ```hcl

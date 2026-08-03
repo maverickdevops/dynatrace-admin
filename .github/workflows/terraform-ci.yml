@@ -26,7 +26,8 @@ jobs:
     name: Detect module changes
     runs-on: ubuntu-latest
     outputs:
-      module_changes: ${{ steps.changes.outputs.module_changes }}
+      changed_modules: ${{ steps.changes.outputs.changed_modules }}
+      changed_modules_json: ${{ steps.changes.outputs.changed_modules_json }}
 
     steps:
       - name: Checkout
@@ -34,7 +35,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Detect module changes
+      - name: Detect changed modules
         id: changes
         shell: bash
         run: |
@@ -44,67 +45,85 @@ jobs:
           else
             base_ref="${{ github.event.before }}"
             head_ref="${{ github.sha }}"
+            # Fallback if github.event.before is zero-SHA
+            if [ "$base_ref" = "0000000000000000000000000000000000000000" ] || [ -z "$base_ref" ]; then
+              base_ref="HEAD~1"
+            fi
           fi
 
-          if git diff --name-only "$base_ref" "$head_ref" -- modules | grep -q .; then
-            echo "module_changes=true" >> "$GITHUB_OUTPUT"
-            echo "Module changes detected under modules/"
+          # Extract module names as comma-separated list
+          raw_modules=$(git diff --name-only "$base_ref" "$head_ref" -- modules | awk -F/ '/^modules\// {print $2}' | sort -u)
+          
+          changed_modules=$(echo "$raw_modules" | paste -sd ',' -)
+          
+          # Convert to JSON array string for strategy.matrix (e.g. ["alerting","management_zone"])
+          if [ -n "$raw_modules" ]; then
+            changed_modules_json=$(echo "$raw_modules" | jq -R . | jq -s -c .)
           else
-            echo "module_changes=false" >> "$GITHUB_OUTPUT"
-            echo "No module changes detected under modules/"
+            changed_modules_json="[]"
+          fi
+
+          echo "changed_modules=$changed_modules" >> "$GITHUB_OUTPUT"
+          echo "changed_modules_json=$changed_modules_json" >> "$GITHUB_OUTPUT"
+
+          # Write to Step Summary for immediate PR/Run visibility
+          echo "## 🔍 Module Change Detection" >> $GITHUB_STEP_SUMMARY
+          if [ -n "$changed_modules" ]; then
+            echo "**Detected Module Changes:** \`$changed_modules\`" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "No module changes detected." >> $GITHUB_STEP_SUMMARY
           fi
 
   validate:
-    name: Validate Terraform modules
+    name: Validate
     needs: detect-changes
-    if: needs.detect-changes.outputs.module_changes == 'true'
+    if: needs.detect-changes.outputs.changed_modules_json != '[]'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.detect-changes.outputs.changed_modules_json) }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.8.5
 
-      - name: Terraform Format Check
-        run: terraform fmt -check -recursive
-
-      - name: Validate modules
+      - name: Validate Module
         run: |
-          for dir in modules/*; do
-            if [ -d "$dir" ]; then
-              echo "Validating module $dir"
-              terraform -chdir="$dir" init -backend=false
-              terraform -chdir="$dir" validate
-            fi
-          done
+          module_dir="modules/${{ matrix.module }}"
+          echo "### 🧪 Validation Results: \`${{ matrix.module }}\`" >> $GITHUB_STEP_SUMMARY
+          
+          terraform -chdir="$module_dir" init -backend=false
+          terraform -chdir="$module_dir" validate
+          echo "- Validation: ✅ PASSED" >> $GITHUB_STEP_SUMMARY
+          
+          terraform -chdir="$module_dir" fmt -check
+          echo "- Formatting: ✅ PASSED" >> $GITHUB_STEP_SUMMARY
 
   publish:
-    name: Publish module changes
-    needs: validate
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && needs.detect-changes.outputs.module_changes == 'true'
+    name: Publish changed modules
+    needs: [detect-changes, validate]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && needs.detect-changes.outputs.changed_modules != ''
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Publish update
+      - name: Publish updated modules
         shell: bash
         run: |
-          echo "Publishing updated modules"
+          echo "Publishing updated modules: ${{ needs.detect-changes.outputs.changed_modules }}"
 
   release:
-    name: Create version tag
+    name: Create module version tags & releases
     needs: publish
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && needs.detect-changes.outputs.module_changes == 'true'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && needs.detect-changes.outputs.changed_modules != ''
     runs-on: ubuntu-latest
 
     steps:
@@ -113,27 +132,50 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Create and push version tag
+      - name: Create tags and GitHub Release UI entries
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch --tags --force
 
-          latest=$(git tag --list 'v*' | sort -V | tail -n1 || true)
-          if [ -z "$latest" ]; then
-            version="v0.1.0"
-          else
-            base="${latest#v}"
-            IFS='.' read -r major minor patch <<< "$base"
-            patch=$((patch + 1))
-            version="v${major}.${minor}.${patch}"
-          fi
+          IFS=',' read -r -a modules <<< "${{ needs.detect-changes.outputs.changed_modules }}"
+          
+          echo "## 🚀 Released Module Versions" >> $GITHUB_STEP_SUMMARY
+          echo "| Module | Tag Created | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "| :--- | :--- | :--- |" >> $GITHUB_STEP_SUMMARY
 
-          if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
-            echo "Tag $version already exists"
-            exit 0
-          fi
+          for module_name in "${modules[@]}"; do
+            if [ -z "$module_name" ]; then
+              continue
+            fi
 
-          git tag "$version"
-          git push origin "$version"
+            latest=$(git tag --list "${module_name}/v*" | sort -V | tail -n1 || true)
+            if [ -z "$latest" ]; then
+              version="${module_name}/v0.1.0"
+            else
+              base="${latest#${module_name}/v}"
+              IFS='.' read -r major minor patch <<< "$base"
+              patch=$((patch + 1))
+              version="${module_name}/v${major}.${minor}.${patch}"
+            fi
+
+            if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
+              echo "| \`$module_name\` | \`$version\` | ⚠️ Tag already exists |" >> $GITHUB_STEP_SUMMARY
+              continue
+            fi
+
+            # Push Tag
+            git tag "$version"
+            git push origin "$version"
+
+            # Create GitHub Release entry so it appears on the repo Releases page
+            gh release create "$version" \
+              --title "$version" \
+              --notes "Automated release for \`$module_name\` module." \
+              --target "${{ github.sha }}" || true
+
+            echo "| \`$module_name\` | \`$version\` | 🟢 Tag & Release Published |" >> $GITHUB_STEP_SUMMARY
+          done

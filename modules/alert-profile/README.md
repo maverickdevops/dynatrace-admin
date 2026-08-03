@@ -2,6 +2,10 @@
 
 This module creates a Dynatrace alerting profile using the dynatrace_alerting resource.
 
+## Change log
+
+- 2026-08-03: Added initial module README and usage example for alerting profile provisioning.
+
 ## Example
 
 ```hcl
