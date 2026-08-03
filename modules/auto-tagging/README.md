@@ -32,4 +32,7 @@ module "autotag" {
 ```
 
 <!-- CHANGELOG_START -->
+n| Version | Date | Commit | Notes |
+| :--- | :--- | :--- | :--- |
+| `v0.1.1` | 2026-08-03 | `d4f5408` | Automated release |
 <!-- CHANGELOG_END -->
